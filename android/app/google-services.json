@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "548220484656",
+    "project_id": "readly-5c893",
+    "storage_bucket": "readly-5c893.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:548220484656:android:048d2e01158b538ace81f5",
+        "android_client_info": {
+          "package_name": "com.yakootshaker.readly"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD0j-QpVdqJrqIkmoXW3cvwC_gQtwFeDSE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

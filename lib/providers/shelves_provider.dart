@@ -1,0 +1,146 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:readly/models/book_models.dart';
+import 'package:readly/models/user_models.dart';
+import 'package:readly/services/app_logger.dart';
+import 'package:readly/services/firestore_service.dart';
+
+/// User-scoped Shelves & Profile state bound to the signed-in UID.
+class ShelvesProvider extends ChangeNotifier {
+  ShelvesProvider({
+    required FirestoreService firestoreService,
+    AppLogger logger = const AppLogger(),
+  })  : _firestore = firestoreService,
+        _logger = logger;
+
+  final FirestoreService _firestore;
+  final AppLogger _logger;
+
+  String? _boundUid;
+  StreamSubscription<UserProfile?>? _profileSub;
+  StreamSubscription<ShelvesSnapshot>? _shelvesSub;
+
+  UserProfile? _profile;
+  List<ShelfEntry> _entries = const <ShelfEntry>[];
+  bool _isFromCache = false;
+  bool _hasPendingWrites = false;
+  String? _lastError;
+
+  String? get boundUid => _boundUid;
+  UserProfile? get profile => _profile;
+  List<ShelfEntry> get entries => _entries;
+  bool get isFromCache => _isFromCache;
+  bool get hasPendingWrites => _hasPendingWrites;
+  String? get lastError => _lastError;
+
+  int get totalSavedCount => _entries.length;
+
+  List<ShelfEntry> entriesByStatus(ShelfStatus status) =>
+      _entries.where((e) => e.status == status).toList();
+
+  int countByStatus(ShelfStatus status) =>
+      _entries.where((e) => e.status == status).length;
+
+  ShelfStatus? statusForWork(String workId) {
+    for (final entry in _entries) {
+      if (entry.workId == workId) return entry.status;
+    }
+    return null;
+  }
+
+  void bindUser(String uid) {
+    if (_boundUid == uid) return;
+    _cancelSubscriptions();
+    _boundUid = uid;
+    _lastError = null;
+
+    _profileSub = _firestore.watchUserProfile(uid).listen(
+      (profile) {
+        _profile = profile;
+        notifyListeners();
+      },
+      onError: (Object e, StackTrace st) {
+        _logger.logUncaught(e, st);
+      },
+    );
+
+    _shelvesSub = _firestore.watchUserShelves(uid).listen(
+      (snapshot) {
+        _entries = snapshot.entries;
+        _isFromCache = snapshot.isFromCache;
+        _hasPendingWrites = snapshot.hasPendingWrites;
+        _lastError = null;
+        notifyListeners();
+      },
+      onError: (Object e, StackTrace st) {
+        _logger.logUncaught(e, st);
+        _lastError = 'Could not load shelves right now.';
+        notifyListeners();
+      },
+    );
+  }
+
+  /// Saves or updates [book] on [status] without blocking on server ACK when offline.
+  Future<void> toggleShelf(BookSummary book, ShelfStatus status) async {
+    final uid = _boundUid;
+    if (uid == null) return;
+
+    final currentStatus = statusForWork(book.workId);
+    if (currentStatus == status) {
+      await removeFromShelf(book.workId);
+      return;
+    }
+
+    final entry = ShelfEntry.fromBookSummary(book, status);
+    try {
+      await _firestore
+          .setShelfEntry(uid, entry)
+          .timeout(const Duration(seconds: 2), onTimeout: () {
+        // Firestore persistence queues writes locally when offline.
+      });
+    } catch (e, st) {
+      _logger.logUncaught(e, st);
+      _lastError = 'Could not update shelf.';
+      notifyListeners();
+    }
+  }
+
+  Future<void> removeFromShelf(String workId) async {
+    final uid = _boundUid;
+    if (uid == null) return;
+    try {
+      await _firestore
+          .removeShelfEntry(uid, workId)
+          .timeout(const Duration(seconds: 2), onTimeout: () {});
+    } catch (e, st) {
+      _logger.logUncaught(e, st);
+      _lastError = 'Could not remove book from shelf.';
+      notifyListeners();
+    }
+  }
+
+  Future<void> clear() async {
+    await _cancelSubscriptions();
+    _boundUid = null;
+    _profile = null;
+    _entries = const <ShelfEntry>[];
+    _isFromCache = false;
+    _hasPendingWrites = false;
+    _lastError = null;
+    notifyListeners();
+  }
+
+  Future<void> _cancelSubscriptions() async {
+    await _profileSub?.cancel();
+    await _shelvesSub?.cancel();
+    _profileSub = null;
+    _shelvesSub = null;
+  }
+
+  @override
+  void dispose() {
+    _cancelSubscriptions();
+    super.dispose();
+  }
+}

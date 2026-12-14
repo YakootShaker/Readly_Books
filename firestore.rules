@@ -1,0 +1,215 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {uid} (Firebase Auth UID)
+    // Fields:
+    //   - displayName: string (required, 1..80 chars)
+    //   - email: string (required, valid email, <= 254 chars) - PII, owner-only read
+    //   - avatarPresetId: string (required, 1..50 chars)
+    //   - photoUrl: string | null (optional, valid http/https URL, <= 500 chars)
+    //   - createdAt: timestamp (required, immutable after creation)
+    //
+    // Subcollection: users/{uid}/shelves
+    // Document ID: {workId} (Normalized Open Library Work ID, e.g., OL45804W)
+    // Fields:
+    //   - workId: string (required, must match document ID, immutable, <= 50 chars)
+    //   - title: string (required, 1..300 chars)
+    //   - authorNames: list (required, <= 20 items)
+    //   - coverId: int | null (optional, > 0 if non-null)
+    //   - firstPublishYear: int | null (optional, 0..3000 if non-null)
+    //   - status: string (required, 'want_to_read' | 'reading' | 'finished')
+    //   - schemaVersion: int (required, must equal 1)
+    //   - updatedAt: timestamp (required)
+    //
+    // Subcollection: books/{workId}/reviews
+    // Document ID: {uid} (Author's Firebase Auth UID; one review per user per book)
+    // Fields:
+    //   - uid: string (required, must match document ID and auth.uid, immutable)
+    //   - authorName: string (required, 1..80 chars)
+    //   - rating: int (required, 1..5)
+    //   - comment: string (required, <= 500 chars)
+    //   - updatedAt: timestamp (required)
+    //
+    // Subcollection: books/{workId}/messages (Gate 2 Book Club Chat)
+    // Document ID: {messageId} (auto-generated)
+    // Fields:
+    //   - authorId: string (required, must match auth.uid)
+    //   - authorName: string (required, 1..80 chars)
+    //   - text: string (required, trimmed length >= 1, total length <= 500 chars)
+    //   - createdAt: timestamp (required, must equal request.time)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() <= 254 &&
+             email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+             url.size() <= 500 &&
+             (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(['displayName', 'email', 'avatarPresetId', 'photoUrl', 'createdAt']) &&
+             hasRequiredFields(['displayName', 'email', 'avatarPresetId', 'createdAt']) &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 80 &&
+             isValidEmail(data.email) &&
+             data.avatarPresetId is string &&
+             data.avatarPresetId.size() >= 1 &&
+             data.avatarPresetId.size() <= 50 &&
+             (!('photoUrl' in data) || data.photoUrl == null || isValidUrl(data.photoUrl)) &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidShelfEntry(workId, data) {
+      return hasOnlyAllowedFields([
+               'workId', 'title', 'authorNames', 'coverId',
+               'firstPublishYear', 'status', 'schemaVersion', 'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'workId', 'title', 'authorNames', 'status',
+               'schemaVersion', 'updatedAt'
+             ]) &&
+             data.workId is string &&
+             data.workId.size() >= 1 &&
+             data.workId.size() <= 50 &&
+             data.workId == workId &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 300 &&
+             data.authorNames is list &&
+             data.authorNames.size() <= 20 &&
+             (!('coverId' in data) || data.coverId == null || (data.coverId is int && data.coverId > 0)) &&
+             (!('firstPublishYear' in data) || data.firstPublishYear == null || (data.firstPublishYear is int && data.firstPublishYear >= 0 && data.firstPublishYear <= 3000)) &&
+             data.status in ['want_to_read', 'reading', 'finished'] &&
+             data.schemaVersion is int &&
+             data.schemaVersion == 1 &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidReview(uid, data) {
+      return hasOnlyAllowedFields(['uid', 'authorName', 'rating', 'comment', 'updatedAt']) &&
+             hasRequiredFields(['uid', 'authorName', 'rating', 'comment', 'updatedAt']) &&
+             data.uid is string &&
+             data.uid == uid &&
+             data.authorName is string &&
+             data.authorName.size() >= 1 &&
+             data.authorName.size() <= 80 &&
+             data.rating is int &&
+             data.rating >= 1 &&
+             data.rating <= 5 &&
+             data.comment is string &&
+             data.comment.size() <= 500 &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return hasOnlyAllowedFields(['authorId', 'authorName', 'text', 'createdAt']) &&
+             hasRequiredFields(['authorId', 'authorName', 'text', 'createdAt']) &&
+             data.authorId is string &&
+             data.authorId == request.auth.uid &&
+             data.authorName is string &&
+             data.authorName.size() >= 1 &&
+             data.authorName.size() <= 80 &&
+             data.text is string &&
+             data.text.trim().size() >= 1 &&
+             data.text.size() <= 500 &&
+             data.createdAt is timestamp &&
+             data.createdAt == request.time;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // User profiles (PII-protected: owner-only read and write)
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && isValidUser(request.resource.data);
+      allow update: if isOwner(uid) &&
+                       isValidUser(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['createdAt']);
+      allow delete: if isOwner(uid);
+
+      // Personal reading shelves (owner-only read and write)
+      match /shelves/{workId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidShelfEntry(workId, request.resource.data);
+        allow update: if isOwner(uid) &&
+                         isValidShelfEntry(workId, request.resource.data) &&
+                         areImmutableFieldsUnchanged(['workId']);
+        allow delete: if isOwner(uid);
+      }
+    }
+
+    // Book community reviews and Book Club chat
+    match /books/{workId} {
+      // One editable review per signed-in user per book
+      match /reviews/{uid} {
+        allow read: if isAuthenticated();
+        allow create: if isOwner(uid) && isValidReview(uid, request.resource.data);
+        allow update: if isOwner(uid) &&
+                         isValidReview(uid, request.resource.data) &&
+                         uidNotModified();
+        allow delete: if isOwner(uid);
+      }
+
+      // Gate 2: Real-time Book Club chat (append-only, server-timestamped)
+      match /messages/{messageId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated() && isValidChatMessage(request.resource.data);
+        allow update, delete: if false;
+      }
+    }
+
+    // Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
