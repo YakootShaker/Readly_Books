@@ -6,7 +6,6 @@ import 'package:readly/models/async_state.dart';
 import 'package:readly/models/book_models.dart';
 import 'package:readly/models/user_models.dart';
 import 'package:readly/providers/auth_provider.dart';
-import 'package:readly/providers/debug_config_provider.dart';
 import 'package:readly/providers/discover_provider.dart';
 import 'package:readly/providers/shelves_provider.dart';
 import 'package:readly/screens/book_detail_screen.dart';
@@ -376,6 +375,7 @@ class _ShelvesTabState extends State<_ShelvesTab> {
                     final selected = _selectedStatus == status;
                     return Expanded(
                       child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
                         onTap: () => setState(() => _selectedStatus = status),
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 160),
@@ -483,7 +483,6 @@ class _ProfileTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
     final shelves = context.watch<ShelvesProvider>();
-    final debugConfig = context.watch<DebugConfigProvider>();
 
     final user = auth.user;
     final profile = shelves.profile;
@@ -571,30 +570,6 @@ class _ProfileTab extends StatelessWidget {
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 16),
-          Container(
-            decoration: BoxDecoration(
-              color: AppTheme.surface,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppTheme.border),
-            ),
-            child: SwitchListTile(
-              title: const Text(
-                'Simulate timeout (debug)',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: AppTheme.textPrimary,
-                ),
-              ),
-              subtitle: const Text(
-                'Forces Open Library requests to time out for demo testing.',
-                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-              ),
-              value: debugConfig.simulateTimeout,
-              onChanged: debugConfig.setSimulateTimeout,
-            ),
           ),
           const SizedBox(height: 16),
           SizedBox(

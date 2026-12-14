@@ -204,27 +204,59 @@ class _DetailsAndReviewsTabState extends State<_DetailsAndReviewsTab> {
                   padding: EdgeInsets.only(
                     right: status == ShelfStatus.finished ? 0 : 6,
                   ),
-                  child: InkWell(
-                    onTap: () => shelves.toggleShelf(widget.summary, status),
+                  child: Material(
+                    color: selected ? AppTheme.primary : AppTheme.surface,
                     borderRadius: BorderRadius.circular(10),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      decoration: BoxDecoration(
-                        color: selected ? AppTheme.primary : AppTheme.surface,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: selected ? AppTheme.primary : AppTheme.border,
+                    child: InkWell(
+                      onTap: () async {
+                        final wasSelected = currentShelf == status;
+                        final ok = await shelves.toggleShelf(
+                          widget.summary,
+                          status,
+                          fallbackUid: uid,
+                        );
+                        if (!context.mounted) return;
+                        final messenger = ScaffoldMessenger.of(context);
+                        messenger.hideCurrentSnackBar();
+                        if (ok) {
+                          messenger.showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                wasSelected
+                                    ? 'Removed from ${status.label}'
+                                    : 'Saved to ${status.label}',
+                              ),
+                              duration: const Duration(seconds: 2),
+                            ),
+                          );
+                        } else if (shelves.lastError != null) {
+                          messenger.showSnackBar(
+                            SnackBar(
+                              content: Text(shelves.lastError!),
+                              duration: const Duration(seconds: 2),
+                            ),
+                          );
+                        }
+                      },
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: selected ? AppTheme.primary : AppTheme.border,
+                          ),
                         ),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        status.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: selected ? Colors.white : AppTheme.textPrimary,
+                        alignment: Alignment.center,
+                        child: Text(
+                          status.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: selected ? Colors.white : AppTheme.textPrimary,
+                          ),
                         ),
                       ),
                     ),

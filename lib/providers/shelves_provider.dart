@@ -81,42 +81,73 @@ class ShelvesProvider extends ChangeNotifier {
     );
   }
 
-  /// Saves or updates [book] on [status] without blocking on server ACK when offline.
-  Future<void> toggleShelf(BookSummary book, ShelfStatus status) async {
-    final uid = _boundUid;
-    if (uid == null) return;
+  /// Saves or updates [book] on [status] optimistically without blocking offline.
+  Future<bool> toggleShelf(
+    BookSummary book,
+    ShelfStatus status, {
+    String? fallbackUid,
+  }) async {
+    var uid = _boundUid;
+    if (uid == null && fallbackUid != null) {
+      bindUser(fallbackUid);
+      uid = _boundUid;
+    }
+    if (uid == null) {
+      _lastError = 'Please sign in to save books to your shelves.';
+      notifyListeners();
+      return false;
+    }
 
     final currentStatus = statusForWork(book.workId);
     if (currentStatus == status) {
-      await removeFromShelf(book.workId);
-      return;
+      return removeFromShelf(book.workId);
     }
 
+    final previousEntries = List<ShelfEntry>.from(_entries);
     final entry = ShelfEntry.fromBookSummary(book, status);
+    _entries = <ShelfEntry>[
+      entry,
+      ..._entries.where((e) => e.workId != book.workId),
+    ];
+    _lastError = null;
+    notifyListeners();
+
     try {
       await _firestore
           .setShelfEntry(uid, entry)
           .timeout(const Duration(seconds: 2), onTimeout: () {
         // Firestore persistence queues writes locally when offline.
       });
+      return true;
     } catch (e, st) {
       _logger.logUncaught(e, st);
+      _entries = previousEntries;
       _lastError = 'Could not update shelf.';
       notifyListeners();
+      return false;
     }
   }
 
-  Future<void> removeFromShelf(String workId) async {
+  Future<bool> removeFromShelf(String workId) async {
     final uid = _boundUid;
-    if (uid == null) return;
+    if (uid == null) return false;
+
+    final previousEntries = List<ShelfEntry>.from(_entries);
+    _entries = _entries.where((e) => e.workId != workId).toList();
+    _lastError = null;
+    notifyListeners();
+
     try {
       await _firestore
           .removeShelfEntry(uid, workId)
           .timeout(const Duration(seconds: 2), onTimeout: () {});
+      return true;
     } catch (e, st) {
       _logger.logUncaught(e, st);
+      _entries = previousEntries;
       _lastError = 'Could not remove book from shelf.';
       notifyListeners();
+      return false;
     }
   }
 

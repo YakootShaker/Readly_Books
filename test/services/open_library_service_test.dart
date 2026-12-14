@@ -142,5 +142,23 @@ void main() {
         ),
       );
     });
+
+    test('maps HTTP 422 stop-word query to FailureKind.empty', () async {
+      final stopWordClient = MockClient(
+        (_) async => http.Response('{"detail":[]}', 422),
+      );
+      final service = OpenLibraryService(client: stopWordClient);
+
+      await expectLater(
+        service.searchBooks('the'),
+        throwsA(
+          isA<OpenLibraryException>().having(
+            (e) => e.failure.kind,
+            'kind',
+            FailureKind.empty,
+          ),
+        ),
+      );
+    });
   });
 }

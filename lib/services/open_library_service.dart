@@ -159,6 +159,16 @@ class OpenLibraryService {
           ),
         );
       }
+      if (response.statusCode == 422) {
+        throw const OpenLibraryException(
+          AppFailure(
+            kind: FailureKind.empty,
+            message:
+                'Please enter a more specific search term (common words like "the" are not supported).',
+            code: '422',
+          ),
+        );
+      }
       if (response.statusCode >= 400) {
         throw OpenLibraryException(
           AppFailure(
